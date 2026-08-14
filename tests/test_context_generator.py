@@ -12,14 +12,14 @@ def test_secret_redactor():
     assert secret_redactor.is_sensitive_file("src/main.py") is False
 
     raw_code = """
-    GEMINI_KEY = "AIzaSyD12345678901234567890123456789012"
-    AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
-    DB_URL = "postgresql://user:secretpassword@localhost:5432/mydb"
+    GEMINI_KEY = "Add API KEY"
+    AWS_KEY = "Add your KEY"
+    DB_URL = "Add Your URL"
     """
 
     clean_code = secret_redactor.redact_secrets(raw_code)
 
-    assert "AIzaSyD12345678901234567890123456789012" not in clean_code
+    assert GEMINI_KEY not in clean_code
     assert "[REDACTED_GEMINI_KEY]" in clean_code
     assert "[REDACTED_AWS_KEY_ID]" in clean_code
     assert "[REDACTED_USER_PASS]" in clean_code

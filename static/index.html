@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RepoLens — Repository Intelligence & Graph Engine</title>
+    <!-- Google Fonts & FontAwesome -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Cytoscape.js for graph rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.26.0/cytoscape.min.js"></script>
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Top Navbar -->
+        <header class="navbar">
+            <div class="logo">
+                <i class="fa-solid fa-diagram-project brand-icon"></i>
+                <span class="brand-title">RepoLens</span>
+                <span class="badge">v0.1.0</span>
+            </div>
+
+            <div class="repo-picker">
+                <i class="fa-regular fa-folder-open"></i>
+                <input type="text" id="repoPathInput" placeholder="Target repository path (e.g. d:\Temp\RepoLens)" value="d:\Temp\RepoLens">
+                <button id="btnScan" class="btn btn-primary"><i class="fa-solid fa-bolt"></i> Ingest & Scan</button>
+                <button id="btnSync" class="btn btn-secondary"><i class="fa-solid fa-arrows-rotate"></i> Sync Changes</button>
+            </div>
+
+            <div class="git-badge" id="gitStatusBadge">
+                <i class="fa-solid fa-code-branch"></i> <span id="gitBranchText">Git: Unknown</span>
+            </div>
+        </header>
+
+        <!-- Main Layout -->
+        <div class="main-body">
+            <!-- Left Sidebar -->
+            <aside class="sidebar">
+                <div class="section-title">REPOSITORY SUMMARY</div>
+                
+                <div class="metrics-grid">
+                    <div class="metric-card">
+                        <div class="metric-val" id="valTotalNodes">0</div>
+                        <div class="metric-lbl">Graph Nodes</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-val" id="valTotalEdges">0</div>
+                        <div class="metric-lbl">Relationships</div>
+                    </div>
+                </div>
+
+                <div class="section-title">NODE DISTRIBUTION</div>
+                <div class="node-distribution-list" id="nodeDistList">
+                    <div class="empty-state">Scan repo to populate metrics</div>
+                </div>
+
+                <div class="section-title">GIT STATUS</div>
+                <div class="git-details-box" id="gitDetailsBox">
+                    <div class="git-detail-row"><span class="lbl">Commit:</span> <span class="val" id="gitCommitVal">-</span></div>
+                    <div class="git-detail-row"><span class="lbl">Status:</span> <span class="val" id="gitStatusVal">-</span></div>
+                    <div class="git-detail-row"><span class="lbl">Modified:</span> <span class="val" id="gitModVal">0</span></div>
+                    <div class="git-detail-row"><span class="lbl">Untracked:</span> <span class="val" id="gitUntrackedVal">0</span></div>
+                </div>
+
+                <div id="gitInitPrompt" class="git-init-card hidden">
+                    <i class="fa-solid fa-triangle-exclamation warning-icon"></i>
+                    <div>Git repository not detected in this folder.</div>
+                    <button id="btnInitGit" class="btn btn-warning"><i class="fa-brands fa-git-alt"></i> Initialize Git</button>
+                </div>
+            </aside>
+
+            <!-- Center Content Tabs -->
+            <main class="content-area">
+                <div class="tab-header">
+                    <button class="tab-btn active" data-tab="tabGraph"><i class="fa-solid fa-circle-nodes"></i> Repository Graph</button>
+                    <button class="tab-btn" data-tab="tabQa"><i class="fa-solid fa-wand-magic-sparkles"></i> Gemini Reasoning Q&A</button>
+                </div>
+
+                <!-- Tab 1: Graph Canvas -->
+                <div class="tab-content active" id="tabGraph">
+                    <div class="graph-toolbar">
+                        <span class="graph-hint"><i class="fa-solid fa-circle-info"></i> Click nodes to view properties & neighborhood</span>
+                        <div class="graph-legend">
+                            <span class="legend-item"><span class="dot file-dot"></span> File</span>
+                            <span class="legend-item"><span class="dot class-dot"></span> Class</span>
+                            <span class="legend-item"><span class="dot func-dot"></span> Function</span>
+                            <span class="legend-item"><span class="dot api-dot"></span> Endpoint</span>
+                            <span class="legend-item"><span class="dot db-dot"></span> DB Model</span>
+                        </div>
+                    </div>
+                    <div id="cy" class="graph-canvas"></div>
+                </div>
+
+                <!-- Tab 2: Gemini Q&A Chat -->
+                <div class="tab-content" id="tabQa">
+                    <div class="qa-container">
+                        <div class="qa-messages" id="qaMessages">
+                            <div class="message system-msg">
+                                <i class="fa-solid fa-robot"></i>
+                                <div class="msg-body">
+                                    Welcome to <strong>RepoLens Reasoning Layer</strong>. Ask questions about architecture, file dependencies, function callers, or authentication logic. Gemini reasons over your stored Repository Graph!
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="qa-input-bar">
+                            <input type="text" id="qaInput" placeholder="Ask a question (e.g. How does static code analysis work in this repo?)" />
+                            <button id="btnAsk" class="btn btn-primary"><i class="fa-solid fa-paper-plane"></i> Ask Gemini</button>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

@@ -49,6 +49,7 @@ class RepositoryManager:
 
         # 3. Analyze supported source files
         analyzed_count = 0
+        failed: List[Dict[str, str]] = []
         for f_path in tracked_file_paths:
             rel_path = os.path.relpath(f_path, self.repo_path).replace("\\", "/")
             try:
@@ -63,8 +64,11 @@ class RepositoryManager:
                 f_size = f_path.stat().st_size if f_path.exists() else 0
                 self.db.save_file_state(rel_path, file_hash, f_size, datetime.now().isoformat())
                 analyzed_count += 1
-            except Exception as e:
-                continue
+            except (OSError, ValueError, RecursionError) as exc:
+                failed.append({"file": rel_path, "error": str(exc)})
+
+        # Cross-file edges need every file's symbols, so link after the loop
+        link_stats = self.sync_engine.relink()
 
         # 4. Save metadata & persistent graph
         git_info = self.git_manager.get_repository_info()
@@ -82,6 +86,8 @@ class RepositoryManager:
             "root_path": str(self.repo_path),
             "files_scanned": len(tracked_file_paths),
             "files_analyzed": analyzed_count,
+            "files_failed": failed,
+            "links": link_stats,
             "git": git_info,
             "graph_summary": self.graph_engine.get_summary(),
         }
@@ -92,6 +98,10 @@ class RepositoryManager:
         Updates only the affected graph nodes/edges and persists state.
         """
         stored_hashes = self.db.get_file_hashes()
+        if not self.graph_engine.graph.number_of_nodes() and stored_hashes:
+            # A fresh process starts empty. Without this, the save below would
+            # replace the stored graph with only the files that just changed.
+            self._restore_graph()
         _, current_file_hashes, tracked_file_paths = self.scanner.scan_repository(self.repo_path)
 
         created_files = []
@@ -131,8 +141,11 @@ class RepositoryManager:
                     curr_hash = current_file_hashes[rel_path]
                     f_size = abs_path.stat().st_size
                     self.db.save_file_state(rel_path, curr_hash, f_size, datetime.now().isoformat())
-                except Exception:
+                except (OSError, ValueError, RecursionError):
                     continue
+
+        if created_files or modified_files or deleted_files:
+            self.sync_engine.relink()
 
         # Save updated graph to DB
         self.db.save_graph(self.graph_engine.get_all_nodes(), self.graph_engine.get_all_edges())
@@ -144,6 +157,13 @@ class RepositoryManager:
             "total_changes": len(created_files) + len(modified_files) + len(deleted_files),
             "graph_summary": self.graph_engine.get_summary(),
         }
+
+    def _restore_graph(self):
+        nodes, edges = self.db.load_graph()
+        for node in nodes:
+            self.graph_engine.add_node(node)
+        for edge in edges:
+            self.graph_engine.add_edge(edge)
 
     def get_status(self) -> Dict[str, Any]:
         git_info = self.git_manager.get_repository_info()

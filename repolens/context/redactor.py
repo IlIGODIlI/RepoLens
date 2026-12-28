@@ -32,7 +32,11 @@ class SecretRedactor:
         # Google Gemini / Maps API key
         (re.compile(r'AIzaSy[A-Za-z0-9_\-]{33}'), 'AIzaSy[REDACTED_GEMINI_KEY]'),
         # OpenAI API key
-        (re.compile(r'sk-[A-Za-z0-9T3BlbkFJ]{32,}'), 'sk-[REDACTED_OPENAI_KEY]'),
+        (re.compile(r'sk-[A-Za-z0-9_\-]{32,}'), 'sk-[REDACTED_OPENAI_KEY]'),
+        # GitHub tokens
+        (re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})'), '[REDACTED_GITHUB_TOKEN]'),
+        # JSON Web Tokens
+        (re.compile(r'\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}'), '[REDACTED_JWT]'),
         # AWS Access Key ID
         (re.compile(r'(?:AKIA|ASIA)[0-9A-Z]{16}'), '[REDACTED_AWS_KEY_ID]'),
         # AWS Secret Access Key
@@ -40,7 +44,7 @@ class SecretRedactor:
         # Private Key blocks
         (re.compile(r'-----BEGIN\s+(?:RSA|OPENSSH|EC|DSA)?\s*PRIVATE\s+KEY-----[^\n]*[\s\S]*?-----END\s+(?:RSA|OPENSSH|EC|DSA)?\s*PRIVATE\s+KEY-----'), '[REDACTED_PRIVATE_KEY]'),
         # Generic API Key / Secret assignments
-        (re.compile(r'(?i)(api_key|secret_key|app_secret|password|access_token)\s*=\s*[\'"][^\'"]{8,}[\'"]'), r'\1 = "[REDACTED]"'),
+        (re.compile(r'(?i)([\w]*(?:api_key|secret|secret_key|password|passwd|access_token|auth_token))[\'"]?\s*[:=]\s*[\'"][^\'"]{8,}[\'"]'), r'\1 = "[REDACTED]"'),
         # Connection strings with passwords (e.g. postgresql://user:pass@host)
         (re.compile(r'(?i)(mongodb|postgresql|mysql|redis)://[^:]+:[^@]+@'), r'\1://[REDACTED_USER_PASS]@'),
     ]

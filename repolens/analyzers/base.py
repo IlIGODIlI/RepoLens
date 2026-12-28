@@ -30,7 +30,10 @@ class ImportSymbol(BaseModel):
 
 class CallSymbol(BaseModel):
     callee: str
+    # "func", "Class.method", or None for module-level code
     caller: Optional[str] = None
+    # "self" in self.save(), "db" in db.save(), None for a bare call
+    receiver: Optional[str] = None
     line: int = 0
 
 

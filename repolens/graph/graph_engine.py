@@ -42,6 +42,20 @@ class RepositoryGraphEngine:
         for n in nodes_to_remove:
             self.graph.remove_node(n)
 
+    def remove_symbols_for_file(self, file_path: str):
+        """Remove the symbols a file defines but keep the file node and its place in the tree."""
+        file_id = f"file:{file_path}"
+        self.graph.remove_nodes_from([
+            n for n, data in self.graph.nodes(data=True)
+            if n != file_id and data.get("properties", {}).get("file_path") == file_path
+        ])
+
+    def remove_edges_of_type(self, *edge_types: EdgeType):
+        wanted = {t.value for t in edge_types}
+        self.graph.remove_edges_from([
+            (u, v) for u, v, data in self.graph.edges(data=True) if data["type"] in wanted
+        ])
+
     def get_node(self, node_id: str) -> Optional[Node]:
         if not self.graph.has_node(node_id):
             return None
@@ -162,16 +176,9 @@ class RepositoryGraphEngine:
         """Export graph format for web visualizer."""
         nodes = []
         for n, data in self.graph.nodes(data=True):
-            nodes.append(
-                {
-                    "data": {
-                        "id": n,
-                        "label": data["label"],
-                        "type": data["type"],
-                        **data.get("properties", {}),
-                    }
-                }
-            )
+            # "facts" is the raw input to the linker, not something to display
+            properties = {k: v for k, v in data.get("properties", {}).items() if k != "facts"}
+            nodes.append({"data": {**properties, "id": n, "label": data["label"], "type": data["type"]}})
 
         edges = []
         for u, v, data in self.graph.edges(data=True):

@@ -11,15 +11,20 @@ def test_secret_redactor():
     assert secret_redactor.is_sensitive_file("config/key.pem") is True
     assert secret_redactor.is_sensitive_file("src/main.py") is False
 
+    # Fake values, assembled at runtime so secret scanners don't flag this file
+    gemini_key = "AIzaSy" + "x" * 33
+    aws_key = "AKIA" + "X" * 16
     raw_code = """
-    GEMINI_KEY = "Add API KEY"
-    AWS_KEY = "Add your KEY"
-    DB_URL = "Add Your URL"
-    """
+    GEMINI_KEY = "%s"
+    AWS_KEY = "%s"
+    DB_URL = "postgresql://admin:hunter2pass@db.example.com/app"
+    """ % (gemini_key, aws_key)
 
     clean_code = secret_redactor.redact_secrets(raw_code)
 
-    assert GEMINI_KEY not in clean_code
+    assert gemini_key not in clean_code
+    assert aws_key not in clean_code
+    assert "hunter2pass" not in clean_code
     assert "[REDACTED_GEMINI_KEY]" in clean_code
     assert "[REDACTED_AWS_KEY_ID]" in clean_code
     assert "[REDACTED_USER_PASS]" in clean_code

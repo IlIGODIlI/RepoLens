@@ -1,16 +1,143 @@
 import ast
 from pathlib import Path
 from typing import List, Optional
+
 from repolens.analyzers.base import (
-    BaseAnalyzer,
     AnalysisResult,
+    ApiEndpointSymbol,
+    BaseAnalyzer,
+    CallSymbol,
     ClassSymbol,
+    DatabaseModelSymbol,
     FunctionSymbol,
     ImportSymbol,
-    CallSymbol,
-    ApiEndpointSymbol,
-    DatabaseModelSymbol,
 )
+
+HTTP_DECORATORS = {"get", "post", "put", "delete", "patch", "route"}
+MODEL_BASES = {"Base", "Model", "DeclarativeBase", "db.Model"}
+
+
+def _dotted(node: ast.AST) -> Optional[str]:
+    """'a.b.c' for a plain attribute chain, None for anything dynamic."""
+    parts: List[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _function_symbol(node) -> FunctionSymbol:
+    return FunctionSymbol(
+        name=node.name,
+        line_start=node.lineno,
+        line_end=node.end_lineno or node.lineno,
+        args=[a.arg for a in node.args.args],
+        is_async=isinstance(node, ast.AsyncFunctionDef),
+        docstring=ast.get_docstring(node),
+    )
+
+
+class _Collector(ast.NodeVisitor):
+    """Walks a module while remembering the enclosing scope.
+
+    Scope is what tells the function ``save`` apart from the method ``A.save``,
+    and what makes it possible to say who makes each call.
+    """
+
+    def __init__(self, result: AnalysisResult):
+        self.result = result
+        self.class_name: Optional[str] = None
+        self.caller: Optional[str] = None
+
+    def visit_Import(self, node: ast.Import):
+        for alias in node.names:
+            self.result.imports.append(ImportSymbol(module=alias.name, alias=alias.asname))
+
+    def visit_ImportFrom(self, node: ast.ImportFrom):
+        module = "." * node.level + (node.module or "")
+        for alias in node.names:
+            self.result.imports.append(ImportSymbol(module=module, name=alias.name, alias=alias.asname))
+
+    def visit_ClassDef(self, node: ast.ClassDef):
+        functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+        bases = [b for b in (_dotted(base) for base in node.bases) if b]
+        self.result.classes.append(
+            ClassSymbol(
+                name=node.name,
+                line_start=node.lineno,
+                line_end=node.end_lineno or node.lineno,
+                bases=bases,
+                methods=[_function_symbol(item) for item in node.body if isinstance(item, functions)],
+                docstring=ast.get_docstring(node),
+            )
+        )
+        if MODEL_BASES.intersection(bases):
+            self.result.database_models.append(self._database_model(node))
+
+        previous = (self.class_name, self.caller)
+        self.class_name, self.caller = node.name, None
+        self.generic_visit(node)
+        self.class_name, self.caller = previous
+
+    @staticmethod
+    def _database_model(node: ast.ClassDef) -> DatabaseModelSymbol:
+        fields, table_name = [], node.name.lower()
+        for item in node.body:
+            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                fields.append(item.target.id)
+            elif isinstance(item, ast.Assign):
+                for target in item.targets:
+                    if not isinstance(target, ast.Name):
+                        continue
+                    if target.id == "__tablename__" and isinstance(item.value, ast.Constant):
+                        table_name = str(item.value.value)
+                    elif not target.id.startswith("__"):
+                        fields.append(target.id)
+        return DatabaseModelSymbol(name=node.name, table_name=table_name, fields=fields)
+
+    def visit_FunctionDef(self, node):
+        is_method = self.class_name is not None and self.caller is None
+        if not is_method:
+            self.result.functions.append(_function_symbol(node))
+        self._record_routes(node)
+
+        previous = (self.class_name, self.caller)
+        self.caller = f"{self.class_name}.{node.name}" if is_method else node.name
+        if not is_method:
+            self.class_name = None
+        self.generic_visit(node)
+        self.class_name, self.caller = previous
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def _record_routes(self, node):
+        for decorator in node.decorator_list:
+            # Require "app.get(...)" so an unrelated "@get(...)" isn't called an endpoint
+            if not (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)):
+                continue
+            verb = decorator.func.attr
+            if verb not in HTTP_DECORATORS:
+                continue
+            path = "/"
+            if decorator.args and isinstance(decorator.args[0], ast.Constant):
+                path = str(decorator.args[0].value)
+            self.result.api_routes.append(
+                ApiEndpointSymbol(path=path, http_method="GET" if verb == "route" else verb.upper(),
+                                  handler=node.name)
+            )
+
+    def visit_Call(self, node: ast.Call):
+        if isinstance(node.func, ast.Name):
+            self.result.calls.append(CallSymbol(callee=node.func.id, caller=self.caller, line=node.lineno))
+        elif isinstance(node.func, ast.Attribute):
+            self.result.calls.append(
+                CallSymbol(callee=node.func.attr, caller=self.caller, line=node.lineno,
+                           receiver=_dotted(node.func.value) or "<expression>")
+            )
+        self.generic_visit(node)
 
 
 class PythonAnalyzer(BaseAnalyzer):
@@ -19,132 +146,9 @@ class PythonAnalyzer(BaseAnalyzer):
 
     def analyze(self, file_path: Path, code_content: str, rel_path: str) -> AnalysisResult:
         result = AnalysisResult(file_path=rel_path, language="python")
-
-        if not code_content.strip():
-            return result
-
         try:
             tree = ast.parse(code_content, filename=str(file_path))
-        except SyntaxError:
+        except (SyntaxError, ValueError):
             return result
-
-        current_class: Optional[str] = None
-
-        for node in ast.walk(tree):
-            # Imports
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    result.imports.append(ImportSymbol(module=alias.name, alias=alias.asname))
-            elif isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                for alias in node.names:
-                    result.imports.append(ImportSymbol(module=mod, name=alias.name, alias=alias.asname))
-
-            # Classes
-            elif isinstance(node, ast.ClassDef):
-                bases = []
-                for b in node.bases:
-                    if isinstance(b, ast.Name):
-                        bases.append(b.id)
-                    elif isinstance(b, ast.Attribute):
-                        bases.append(f"{b.value.id if isinstance(b.value, ast.Name) else ''}.{b.attr}")
-
-                doc = ast.get_docstring(node)
-                methods = []
-                for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        args = [a.arg for a in item.args.args]
-                        m_doc = ast.get_docstring(item)
-                        methods.append(
-                            FunctionSymbol(
-                                name=item.name,
-                                line_start=item.lineno,
-                                line_end=getattr(item, "end_lineno", item.lineno),
-                                args=args,
-                                is_async=isinstance(item, ast.AsyncFunctionDef),
-                                docstring=m_doc,
-                            )
-                        )
-
-                cls_sym = ClassSymbol(
-                    name=node.name,
-                    line_start=node.lineno,
-                    line_end=getattr(node, "end_lineno", node.lineno),
-                    bases=bases,
-                    methods=methods,
-                    docstring=doc,
-                )
-                result.classes.append(cls_sym)
-
-                # Check if DB Model (e.g. inherits Base, Model, DeclarativeBase, BaseModel)
-                if any(b in ["Base", "Model", "DeclarativeBase", "db.Model"] for b in bases):
-                    fields = []
-                    for item in node.body:
-                        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                            fields.append(item.target.id)
-                        elif isinstance(item, ast.Assign):
-                            for target in item.targets:
-                                if isinstance(target, ast.Name):
-                                    fields.append(target.id)
-                    result.database_models.append(
-                        DatabaseModelSymbol(name=node.name, table_name=node.name.lower(), fields=fields)
-                    )
-
-        # Track method names to separate class methods from top-level functions
-        class_method_names = set()
-        for cls in result.classes:
-            for m in cls.methods:
-                class_method_names.add(m.name)
-
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                # Skip methods inside classes to avoid duplication
-                if node.name in class_method_names:
-                    continue
-
-                args = [a.arg for a in node.args.args]
-                f_doc = ast.get_docstring(node)
-                func_sym = FunctionSymbol(
-                    name=node.name,
-                    line_start=node.lineno,
-                    line_end=getattr(node, "end_lineno", node.lineno),
-                    args=args,
-                    is_async=isinstance(node, ast.AsyncFunctionDef),
-                    docstring=f_doc,
-                )
-
-                # Check decorators for API routes (FastAPI/Flask/Django)
-                for dec in node.decorator_list:
-                    if isinstance(dec, ast.Call):
-                        dec_func = ""
-                        if isinstance(dec.func, ast.Attribute):
-                            dec_func = dec.func.attr
-                        elif isinstance(dec.func, ast.Name):
-                            dec_func = dec.func.id
-
-                        if dec_func in ["get", "post", "put", "delete", "patch", "route"]:
-                            path = "/"
-                            if dec.args and isinstance(dec.args[0], ast.Constant):
-                                path = str(dec.args[0].value)
-                            result.api_routes.append(
-                                ApiEndpointSymbol(
-                                    path=path,
-                                    http_method=dec_func.upper() if dec_func != "route" else "GET",
-                                    handler=node.name,
-                                )
-                            )
-
-                result.functions.append(func_sym)
-
-            # Calls
-            elif isinstance(node, ast.Call):
-                callee_name = None
-                if isinstance(node.func, ast.Name):
-                    callee_name = node.func.id
-                elif isinstance(node.func, ast.Attribute):
-                    callee_name = node.func.attr
-
-                if callee_name and callee_name not in ["print", "len", "range", "str", "int", "dict", "list", "set"]:
-                    result.calls.append(CallSymbol(callee=callee_name, line=node.lineno))
-
+        _Collector(result).visit(tree)
         return result

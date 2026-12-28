@@ -1,22 +1,21 @@
-# RepoLens 🔍⚡
+# RepoLens
 
-**RepoLens** is a native local desktop developer tool for deep repository intelligence, persistent code graph analysis, integrated Git workflows, and portable LLM context generation.
+**Understand a codebase locally, then hand an LLM only the parts that matter.**
 
-Unlike typical AI chat tools that naively dump raw source files into an LLM context window, RepoLens ingests codebases locally, constructs a **persistent mathematical graph model** of symbols and dependencies, continuously synchronizes with filesystem changes, and uses Gemini as an optional reasoning layer over structured repository facts.
+RepoLens is a desktop app (PySide6) that parses a local repository into a graph of files, symbols and dependencies, keeps it in sync as you edit, and exports compact, redacted context you can paste into any LLM.
 
----
+## What it does
 
-## 🌟 Key Features
+- **Code graph.** Python is parsed with `ast`. JavaScript/TypeScript and Java use regular expressions, so expect less detail there.
+- **Real dependencies.** Imports are resolved to files (`DEPENDS_ON`) and calls to functions (`CALLS`). When a call's target can't be proven, RepoLens counts it as unresolved instead of guessing.
+- **Incremental sync.** SHA-256 hashes find changed files. A test checks that syncing gives the same graph as a full rescan.
+- **Context export.** Four size presets. Token counts are estimates (about 4 characters per token).
+- **Questions.** With a Gemini key, ask about the code. RepoLens ranks symbols, then sends the lines around them.
+- **Git workspace.** Diffs, staging, commits, and symbol-level commit analysis.
 
-* **🖥️ 100% Native Local Desktop Experience**: Built with PySide6 (Qt6) — runs locally on your machine with high performance, quiet dark IDE styling, and non-blocking background workers.
-* **🕸️ Persistent Code Graph Engine**: Static AST analysis for Python, JavaScript/TypeScript, Java, and configuration files. Tracks symbols, function calls, class inheritances, imports, and file dependencies.
-* **🔄 Real-Time Incremental Sync**: Uses SHA-256 hash trees to track modified, added, or deleted files instantly without needing full re-scans.
-* **📋 Portable LLM Context Generation**: Produces token-budgeted, structured repository context packages (Compact, Balanced, Detailed, Full) ready to copy & paste into **ChatGPT, Claude, Gemini**, or any LLM. Automatic secret redacting included.
-* **🌿 Integrated Git Intelligence Workspace**: Complete Git workflow right inside the app — view file diffs, stage/unstage changes, generate AI commit messages, commit, fetch, pull, and push with explicit safety dialogs.
-* **📜 Architectural Commit Analysis**: Cross-references Git commit history, file diffs, symbol changes, and graph dependencies to explain the architectural impact of any commit.
-* **🔒 Offline-First & Privacy-Preserving**: Core repository scanning, graph operations, context generation, and Git operations work 100% offline. Gemini API key is stored securely in **Windows Credential Manager**.
+## Privacy
 
----
+Scanning, graph building and export run offline. Asking a question, generating a commit message, or enriching an export sends text to Gemini. Exported context and question context skip files such as `.env` and `*.pem` and redact common key formats first. Redaction is pattern-based and **can miss secrets**, so check before sharing private code.
 
 ## 🏗️ System Architecture & Workflow
 
@@ -77,7 +76,7 @@ graph TD
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/your-username/RepoLens.git
+git clone https://github.com/IlIGODIlI/RepoLens.git
 cd RepoLens
 ```
 
@@ -126,7 +125,7 @@ python -m repolens.app
 
 ### 5. Gemini Repository Q&A (Optional)
 * Navigate to **Settings** to add your **Google Gemini API Key** (stored securely in Windows Credential Manager).
-* Navigate to **Ask Gemini** to ask architectural or function-level questions. RepoLens retrieves relevant graph nodes and passes structured facts to Gemini for high-accuracy reasoning.
+* Navigate to **Ask Gemini** to ask architectural or function-level questions. RepoLens retrieves relevant graph nodes and passes structured facts to Gemini.
 
 ---
 
@@ -157,14 +156,22 @@ The resulting standalone executable folder will be generated under:
 
 ## 🧪 Running Tests
 
-Run the full automated integration test suite:
-
 ```bash
-python -m pytest -v
+pip install -r requirements-dev.txt
+python -m pytest
 ```
+
+Tests use an in-memory keyring, so they never touch your saved Gemini key.
+
+## Known limits
+
+- Calls through objects of unknown type (`client.save()`) stay unresolved. That is most calls in typical code, because it includes library and built-in calls.
+- Python base classes are recorded but inherited methods aren't resolved.
+- JS/TS calls aren't extracted, and path aliases such as `@/lib` aren't followed.
+- RepoLens creates a `.repolens.db` file in the repository you open.
 
 ---
 
 ## 📄 License
 
-Distributed under the MIT License. See `LICENSE` for more information.
+MIT. See `LICENSE`.

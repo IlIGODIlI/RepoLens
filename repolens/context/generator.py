@@ -43,7 +43,7 @@ class RepositoryContextGenerator:
         module_nodes = [n for n in nodes if n.type == NodeType.MODULE]
 
         # Languages detected
-        languages = list(set([n.properties.get("language") for n in files_nodes if n.properties.get("language")]))
+        languages = sorted({n.properties["language"] for n in files_nodes if n.properties.get("language")})
         lang_str = ", ".join(languages) if languages else "Polyglot"
 
         # Build Markdown sections
@@ -56,7 +56,6 @@ class RepositoryContextGenerator:
         # Section: Repository Information
         lines.append("## Repository Information\n")
         lines.append(f"**Name:** {self.repo_path.name}")
-        lines.append(f"**Root Path:** `{self.repo_path}`")
         lines.append(f"**Primary Languages:** {lang_str}")
         lines.append(f"**Git Branch:** {git_info.get('current_branch') or 'main'}")
         lines.append(f"**Commit SHA:** {git_info.get('current_commit') or 'Initial'}")
@@ -111,6 +110,14 @@ class RepositoryContextGenerator:
 
         # Section 4: Dependency Graph
         lines.append("# 4. Dependency Graph & Module Imports\n")
+        dependency_edges = [e for e in edges if e.type.value == "DEPENDS_ON"]
+        if dependency_edges:
+            lines.append("Files that depend on other files in this repository:\n")
+            lines.append("```text")
+            for edge in dependency_edges[: config["max_symbols_list"]]:
+                lines.append(f"{edge.source.replace('file:', '')} ──DEPENDS_ON──> {edge.target.replace('file:', '')}")
+            lines.append("```\n")
+
         import_edges = [e for e in edges if e.type.value == "IMPORTS"]
         if import_edges:
             lines.append("```text")

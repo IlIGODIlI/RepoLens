@@ -1,101 +1,148 @@
-import os
 import re
+from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Set, Any
+from typing import Any, Dict, List, Tuple
+
+from repolens.context.redactor import secret_redactor
 from repolens.graph.graph_engine import RepositoryGraphEngine
 from repolens.graph.nodes import Node, NodeType
 
+STOPWORDS = {
+    "how", "what", "where", "which", "why", "who", "is", "are", "do", "does",
+    "the", "a", "an", "in", "on", "for", "with", "this", "app", "application",
+    "repository", "codebase", "show", "me", "find", "explain", "work", "works",
+}
+HIDDEN_PROPERTIES = {"docstring", "facts", "file_hash"}
+
+MAX_SYMBOLS = 15
+MAX_FILES = 5
+MAX_LINES_PER_FILE = 150
+CONTEXT_LINES = 3
+MIN_WINDOW = 40  # regex analyzers only know where a symbol starts
+
 
 class ContextRetriever:
+    """Selects the symbols and source lines most relevant to a question.
+
+    Everything returned by :meth:`build_context` may be sent to an external
+    model, so sensitive files are skipped and the final text is redacted.
+    """
+
     def __init__(self, repo_path: Path, graph_engine: RepositoryGraphEngine):
         self.repo_path = repo_path.resolve()
         self.graph = graph_engine
 
     def _extract_keywords(self, query: str) -> List[str]:
-        words = re.findall(r'[A-Za-z0-9_]+', query)
-        stopwords = {
-            "how", "what", "where", "which", "why", "who", "is", "are", "do", "does",
-            "the", "a", "an", "in", "on", "for", "with", "this", "app", "application",
-            "repository", "codebase", "show", "me", "find", "explain"
-        }
-        return [w.lower() for w in words if w.lower() not in stopwords and len(w) > 2]
+        words = re.findall(r"[A-Za-z0-9_]+", query.lower())
+        return list(dict.fromkeys(w for w in words if w not in STOPWORDS and len(w) > 2))
+
+    @staticmethod
+    def _score(node: Node, keywords: List[str]) -> float:
+        label = node.label.lower()
+        path = str(node.properties.get("file_path") or node.properties.get("path") or "").lower()
+        score = 0.0
+        for keyword in keywords:
+            if label == keyword or label.rsplit(".", 1)[0] == keyword:
+                score += 10
+            elif keyword in label:
+                score += 4
+            elif keyword in path:
+                score += 1
+        return score
+
+    def rank_nodes(self, query: str) -> List[Node]:
+        keywords = self._extract_keywords(query)
+        nodes = [n for n in self.graph.get_all_nodes() if not self._is_sensitive(n)]
+        if not keywords:
+            return [n for n in nodes if n.type in (NodeType.FILE, NodeType.CLASS)][:10]
+        scored = [(self._score(n, keywords), n) for n in nodes]
+        # The id breaks ties, so the same question always gives the same context
+        return [n for score, n in sorted(((s, n) for s, n in scored if s > 0),
+                                         key=lambda item: (-item[0], item[1].id))]
+
+    @staticmethod
+    def _path_of(node: Node) -> str:
+        if node.type in (NodeType.DIRECTORY, NodeType.REPOSITORY, NodeType.ENDPOINT):
+            return node.properties.get("file_path", "")
+        return node.properties.get("file_path") or node.properties.get("path") or ""
+
+    def _is_sensitive(self, node: Node) -> bool:
+        path = self._path_of(node)
+        return bool(path) and secret_redactor.is_sensitive_file(path)
+
+    def _read_windows(self, rel_path: str, windows: List[Tuple[int, int]]) -> str:
+        """Return the lines around the matched symbols, not just the top of the file."""
+        lines = (self.repo_path / rel_path).read_text(encoding="utf-8", errors="ignore").splitlines()
+        if not windows:
+            return "\n".join(lines[:MAX_LINES_PER_FILE])
+        wanted: List[int] = []
+        seen = set()
+        for start, end in windows:
+            end = max(end, start + MIN_WINDOW) if end <= start else end
+            for i in range(max(1, start - CONTEXT_LINES), min(len(lines), end + CONTEXT_LINES) + 1):
+                if i not in seen and len(wanted) < MAX_LINES_PER_FILE:
+                    seen.add(i)
+                    wanted.append(i)
+        output, previous = [], 0
+        for i in sorted(wanted):
+            if i != previous + 1:
+                output.append(f"... (line {i})")
+            output.append(lines[i - 1])
+            previous = i
+        return "\n".join(output)
 
     def build_context(self, query: str) -> Dict[str, Any]:
-        """
-        Retrieves targeted graph nodes, relationships, and source code snippets relevant to query.
-        Returns context dict with graph_context string and retrieved_files list.
-        """
-        keywords = self._extract_keywords(query)
-        matched_nodes: List[Node] = []
-        seen_node_ids: Set[str] = set()
+        matched = self.rank_nodes(query)
+        top = matched[:MAX_SYMBOLS]
 
-        # 1. Match graph nodes based on keywords
-        if not keywords:
-            # Fallback to top file/class nodes if query is very generic
-            matched_nodes = self.graph.get_all_nodes()[:10]
-        else:
-            for kw in keywords:
-                nodes = self.graph.search_nodes(kw)
-                for n in nodes:
-                    if n.id not in seen_node_ids:
-                        matched_nodes.append(n)
-                        seen_node_ids.add(n.id)
+        windows: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
+        for node in top:
+            path = self._path_of(node)
+            if path:
+                windows[path]  # keep rank order of files
+                if node.properties.get("line_start"):
+                    windows[path].append((node.properties["line_start"], node.properties.get("line_end", 0)))
 
-        # 2. Collect graph neighborhoods for matched nodes
-        neighborhood_nodes: List[Dict[str, Any]] = []
-        neighborhood_edges: List[Dict[str, Any]] = []
-        relevant_file_paths: Set[str] = set()
+        snippets, retrieved = [], []
+        for path in list(windows)[:MAX_FILES]:
+            try:
+                snippets.append((path, self._read_windows(path, windows[path])))
+                retrieved.append(path)
+            except OSError:
+                continue
 
-        for n in matched_nodes[:15]:
-            nb = self.graph.get_neighborhood(n.id, depth=1)
-            neighborhood_nodes.extend(nb["nodes"])
-            neighborhood_edges.extend(nb["edges"])
+        edges, seen_edges = [], set()
+        for node in top:
+            for edge in self.graph.get_neighborhood(node.id, depth=1)["edges"]:
+                key = (edge["source"], edge["type"], edge["target"])
+                if key not in seen_edges:
+                    seen_edges.add(key)
+                    edges.append(key)
 
-            # Extract file path if available
-            f_path = n.properties.get("file_path") or n.properties.get("path")
-            if f_path:
-                relevant_file_paths.add(f_path)
-
-        # 3. Read relevant source snippets (capped size)
-        source_snippets: List[Dict[str, str]] = []
-        for rel_path in list(relevant_file_paths)[:5]:
-            abs_path = self.repo_path / rel_path
-            if abs_path.exists() and abs_path.is_file():
-                try:
-                    with open(abs_path, "r", encoding="utf-8", errors="ignore") as f:
-                        lines = f.readlines()
-                    snippet = "".join(lines[:150])  # Cap at 150 lines per file
-                    source_snippets.append({"file": rel_path, "content": snippet})
-                except Exception:
-                    continue
-
-        # 4. Construct formatted context string
-        graph_summary = self.graph.get_summary()
-        context_str = f"### REPOSITORY GRAPH METRICS ###\n"
-        context_str += f"- Total Graph Nodes: {graph_summary['total_nodes']}\n"
-        context_str += f"- Total Relationships: {graph_summary['total_edges']}\n\n"
-
-        context_str += "### RELEVANT GRAPH NODES & SYMBOLS ###\n"
-        for node in matched_nodes[:15]:
-            context_str += f"- [{node.type.value}] {node.label} (ID: {node.id})\n"
-            if node.properties:
-                props_str = ", ".join([f"{k}={v}" for k, v in node.properties.items() if k != "docstring"])
-                context_str += f"  Props: {props_str}\n"
-
-        if neighborhood_edges:
-            context_str += "\n### RELEVANT RELATIONSHIPS ###\n"
-            for edge in neighborhood_edges[:20]:
-                context_str += f"- {edge['source']} --[{edge['type']}]--> {edge['target']}\n"
-
-        if source_snippets:
-            context_str += "\n### SOURCE CODE SNIPPETS ###\n"
-            for snip in source_snippets:
-                context_str += f"--- File: {snip['file']} ---\n"
-                context_str += f"```\n{snip['content']}\n```\n\n"
+        summary = self.graph.get_summary()
+        parts = [
+            "### REPOSITORY GRAPH METRICS ###",
+            f"- Total Graph Nodes: {summary['total_nodes']}",
+            f"- Total Relationships: {summary['total_edges']}",
+            "",
+            "### RELEVANT GRAPH NODES & SYMBOLS ###",
+        ]
+        for node in top:
+            parts.append(f"- [{node.type.value}] {node.label} (ID: {node.id})")
+            shown = ", ".join(f"{k}={v}" for k, v in node.properties.items() if k not in HIDDEN_PROPERTIES)
+            if shown:
+                parts.append(f"  Props: {shown}")
+        if edges:
+            parts += ["", "### RELEVANT RELATIONSHIPS ###"]
+            parts += [f"- {s} --[{t}]--> {d}" for s, t, d in edges[:20]]
+        if snippets:
+            parts += ["", "### SOURCE CODE SNIPPETS ###"]
+            for path, content in snippets:
+                parts += [f"--- File: {path} ---", "```", content, "```", ""]
 
         return {
             "query": query,
-            "matched_node_count": len(matched_nodes),
-            "retrieved_files": list(relevant_file_paths),
-            "context_prompt": context_str,
+            "matched_node_count": len(matched),
+            "retrieved_files": retrieved,
+            "context_prompt": secret_redactor.redact_secrets("\n".join(parts)),
         }

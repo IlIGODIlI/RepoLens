@@ -4,6 +4,7 @@ from typing import Dict, List, Set, Any
 from repolens.graph.nodes import Node, NodeType
 from repolens.graph.edges import Edge, EdgeType
 from repolens.graph.graph_engine import RepositoryGraphEngine
+from repolens.graph.linker import GraphLinker
 from repolens.analyzers.base import AnalysisResult
 from repolens.filesystem.scanner import DirectoryNode
 
@@ -11,6 +12,7 @@ from repolens.filesystem.scanner import DirectoryNode
 class GraphSyncEngine:
     def __init__(self, graph_engine: RepositoryGraphEngine):
         self.graph = graph_engine
+        self.linker = GraphLinker(graph_engine)
 
     def build_initial_filesystem_graph(self, root_tree: DirectoryNode, repo_id: str):
         """Construct Directory/File tree nodes and CONTAINS relationships."""
@@ -24,12 +26,13 @@ class GraphSyncEngine:
 
         def traverse(current: DirectoryNode, parent_id: str):
             if current.is_dir:
-                node_id = f"dir:{current.path}" if current.path else f"dir:root"
+                dir_path = current.path.replace("\\", "/")
+                node_id = f"dir:{dir_path}" if dir_path else "dir:root"
                 d_node = Node(
                     id=node_id,
                     label=current.name or "root",
                     type=NodeType.DIRECTORY,
-                    properties={"path": current.path},
+                    properties={"path": current.path.replace("\\", "/")},
                 )
                 self.graph.add_node(d_node)
                 self.graph.add_edge(Edge(source=parent_id, target=node_id, type=EdgeType.CONTAINS))
@@ -59,17 +62,26 @@ class GraphSyncEngine:
         file_path = result.file_path
         file_id = f"file:{file_path}"
 
-        # Ensure File node exists
-        if not self.graph.get_node(file_id):
-            file_name = os.path.basename(file_path)
-            self.graph.add_node(
-                Node(
-                    id=file_id,
-                    label=file_name,
-                    type=NodeType.FILE,
-                    properties={"path": file_path, "language": result.language},
-                )
+        # Create or enrich the file node. "facts" keeps what the linker needs to
+        # rebuild cross-file edges later without re-reading the source.
+        existing = self.graph.get_node(file_id)
+        self.graph.add_node(
+            Node(
+                id=file_id,
+                label=os.path.basename(file_path),
+                type=NodeType.FILE,
+                properties={
+                    **(existing.properties if existing else {}),
+                    "path": file_path,
+                    "language": result.language,
+                    "facts": {
+                        "imports": [i.model_dump() for i in result.imports],
+                        "calls": [c.model_dump() for c in result.calls],
+                    },
+                },
             )
+        )
+        self._attach_to_directory(file_path, file_id)
 
         # 1. Imports -> File IMPORTS Module/File
         for imp in result.imports:
@@ -113,6 +125,8 @@ class GraphSyncEngine:
                     properties={
                         "file_path": file_path,
                         "class_name": cls_sym.name,
+                        "line_start": m.line_start,
+                        "line_end": m.line_end,
                         "args": m.args,
                         "is_async": m.is_async,
                     },
@@ -172,15 +186,34 @@ class GraphSyncEngine:
             self.graph.add_node(db_node)
             self.graph.add_edge(Edge(source=file_id, target=db_id, type=EdgeType.DEFINES))
 
+    def _attach_to_directory(self, file_path: str, file_id: str):
+        """Give files discovered during a sync the same place in the tree a full scan would."""
+        parent = "dir:root"
+        current = ""
+        for part in Path(file_path).parent.parts:
+            current = f"{current}/{part}" if current else part
+            node_id = f"dir:{current}"
+            if not self.graph.get_node(node_id) and self.graph.get_node(parent):
+                self.graph.add_node(
+                    Node(id=node_id, label=part, type=NodeType.DIRECTORY, properties={"path": current})
+                )
+                self.graph.add_edge(Edge(source=parent, target=node_id, type=EdgeType.CONTAINS))
+            parent = node_id
+        self.graph.add_edge(Edge(source=parent, target=file_id, type=EdgeType.CONTAINS))
+
     def handle_file_created(self, file_path: str, result: AnalysisResult):
         """Incremental handle for new file."""
         self.process_analysis_result(result)
 
     def handle_file_modified(self, file_path: str, result: AnalysisResult):
         """Incremental handle for modified file: prune old symbols, re-analyze & insert."""
-        self.graph.remove_nodes_for_file(file_path)
+        self.graph.remove_symbols_for_file(file_path)
         self.process_analysis_result(result)
 
     def handle_file_deleted(self, file_path: str):
         """Incremental handle for deleted file."""
         self.graph.remove_nodes_for_file(file_path)
+
+    def relink(self) -> Dict[str, int]:
+        """Rebuild cross-file edges. Call once after a batch of file changes."""
+        return self.linker.relink()

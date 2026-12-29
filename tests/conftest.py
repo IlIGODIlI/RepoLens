@@ -2,7 +2,11 @@
 
 Every test runs against an in-memory keyring. Without this, the credential tests
 would overwrite and delete the developer's real saved Gemini key.
+
+Git gets a fixed identity too, so the tests don't depend on the developer's settings.
 """
+import os
+
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
@@ -33,3 +37,12 @@ def isolated_credentials(monkeypatch):
     monkeypatch.setattr("repolens.config.config.GEMINI_API_KEY", "")
     yield
     keyring.set_keyring(previous)
+
+
+@pytest.fixture(autouse=True)
+def isolated_git(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "RepoLens Tester")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.com")

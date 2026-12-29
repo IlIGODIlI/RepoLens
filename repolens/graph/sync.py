@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Dict, List, Set, Any
+from typing import Dict
 from repolens.graph.nodes import Node, NodeType
 from repolens.graph.edges import Edge, EdgeType
 from repolens.graph.graph_engine import RepositoryGraphEngine

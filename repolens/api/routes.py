@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict
 
 from repolens.api.models import (
     ScanRequest,

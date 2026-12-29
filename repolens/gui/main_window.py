@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -14,8 +13,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QFrame,
 )
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt
 from typing import Optional
 
 from repolens.core.repository import RepositoryManager

@@ -10,8 +10,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 
 def _section_label(text: str) -> QLabel:

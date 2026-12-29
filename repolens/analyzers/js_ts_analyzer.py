@@ -6,7 +6,6 @@ from repolens.analyzers.base import (
     ClassSymbol,
     FunctionSymbol,
     ImportSymbol,
-    CallSymbol,
     ApiEndpointSymbol,
 )
 

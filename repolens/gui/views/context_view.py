@@ -17,7 +17,7 @@ from typing import Optional
 
 from repolens.core.repository import RepositoryManager
 from repolens.context.generator import RepositoryContextGenerator
-from repolens.context.budget import ContextBudgetLevel, ContextBudgetConfig
+from repolens.context.budget import ContextBudgetLevel
 
 
 def _divider() -> QFrame:

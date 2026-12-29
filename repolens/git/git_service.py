@@ -1,7 +1,6 @@
 import subprocess
-import os
 from pathlib import Path
-from typing import Dict, List, Set, Any, Optional
+from typing import Dict, List, Any, Optional
 
 from repolens.llm.gemini_provider import GeminiProvider
 

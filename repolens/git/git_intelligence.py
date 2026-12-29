@@ -1,12 +1,10 @@
 import subprocess
-import os
 from pathlib import Path
 from typing import Dict, List, Set, Any, Optional
 from datetime import datetime
 
 from repolens.analyzers.analyzer_registry import analyzer_registry
 from repolens.graph.graph_engine import RepositoryGraphEngine
-from repolens.graph.nodes import NodeType
 
 
 class GitIntelligence:

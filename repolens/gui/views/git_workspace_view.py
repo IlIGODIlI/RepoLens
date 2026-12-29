@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
     QSplitter,
     QFrame,
-    QSizePolicy,
     QMessageBox,
     QLineEdit,
     QTextEdit,

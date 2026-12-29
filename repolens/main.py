@@ -1,11 +1,10 @@
 import argparse
-import os
-import sys
 import uvicorn
 from pathlib import Path
-from fastapi import FastAPI
+from urllib.parse import urlsplit
+from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from repolens.config import config
 from repolens.api.routes import router as api_router
@@ -17,6 +16,25 @@ app = FastAPI(
     description="AI-powered repository intelligence engine & graph reasoning layer",
     version="0.1.0",
 )
+
+# Names this server answers to. --host adds to them.
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", config.HOST}
+
+
+@app.middleware("http")
+async def only_this_computer(request: Request, call_next):
+    """The API can read any folder, so other websites open in the browser must not reach it.
+
+    Checking the Host header stops DNS rebinding. Checking Origin stops ordinary cross-site requests.
+    """
+    host = request.headers.get("host", "")
+    if urlsplit(f"//{host}").hostname not in {name.strip("[]") for name in LOCAL_HOSTS}:
+        return JSONResponse({"detail": "Unknown host"}, status_code=400)
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).netloc != host:
+        return JSONResponse({"detail": "Requests from other websites are refused"}, status_code=403)
+    return await call_next(request)
+
 
 # Mount API router
 app.include_router(api_router)
@@ -43,6 +61,7 @@ def main():
     parser.add_argument("--host", type=str, default=config.HOST, help="Server host")
     args = parser.parse_args()
 
+    LOCAL_HOSTS.add(args.host)
     target_path = Path(args.repo).resolve()
     print(f"🔍 Initializing RepoLens on: {target_path}")
 

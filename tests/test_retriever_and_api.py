@@ -6,7 +6,7 @@ from repolens.core.repository import RepositoryManager
 from repolens.context.retriever import ContextRetriever
 
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1:8000")
 
 
 def test_api_scan_and_status(tmp_path: Path):
@@ -61,3 +61,12 @@ class AuthManager:
     assert ctx["matched_node_count"] >= 1
     assert "auth.py" in ctx["retrieved_files"]
     assert "AuthManager" in ctx["context_prompt"]
+
+
+def test_other_websites_cannot_use_the_api(tmp_path: Path):
+    body = {"repository_path": str(tmp_path)}
+    url = "/api/repositories/scan"
+    assert client.post(url, json=body, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.post(url, json=body, headers={"Origin": "null"}).status_code == 403
+    assert client.post(url, json=body, headers={"Host": "evil.example:8000"}).status_code == 400
+    assert client.post(url, json=body, headers={"Origin": "http://127.0.0.1:8000"}).status_code == 200

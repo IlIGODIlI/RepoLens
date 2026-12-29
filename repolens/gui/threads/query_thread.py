@@ -1,5 +1,4 @@
 from PySide6.QtCore import QThread, Signal
-from typing import Dict, Any
 from repolens.core.repository import RepositoryManager
 from repolens.context.retriever import ContextRetriever
 from repolens.llm.gemini_provider import GeminiProvider

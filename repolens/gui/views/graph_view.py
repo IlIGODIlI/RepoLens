@@ -10,10 +10,8 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
-    QFrame,
 )
 from PySide6.QtCore import Qt
-from typing import Dict, List, Any
 from repolens.graph.graph_engine import RepositoryGraphEngine
 
 

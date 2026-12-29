@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QTreeWidget,
     QTreeWidgetItem,
     QSplitter,
-    QFrame,
 )
 from PySide6.QtCore import Qt
 from typing import Dict, List, Any, Optional

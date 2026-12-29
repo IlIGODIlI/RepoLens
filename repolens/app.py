@@ -7,7 +7,6 @@ warnings.filterwarnings("ignore")
 os.environ["PYTHONWARNINGS"] = "ignore"
 
 import argparse
-from pathlib import Path
 from PySide6.QtWidgets import QApplication
 from repolens.gui.main_window import RepoLensMainWindow
 

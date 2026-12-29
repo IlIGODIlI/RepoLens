@@ -6,7 +6,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QTextEdit,
-    QFrame,
 )
 from PySide6.QtCore import Qt
 from typing import Dict, Any
